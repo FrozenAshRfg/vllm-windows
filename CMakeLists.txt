@@ -141,7 +141,7 @@ endif()
 #
 set(VLLM_SPINLOOP_EXT_SRC "csrc/spinloop.cpp")
 set(SPINLOOP_COMPILE_FLAGS "")
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64")
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64|AMD64")
   list(APPEND SPINLOOP_COMPILE_FLAGS "-mmwaitx")
 endif()
 define_extension_target(
@@ -1633,7 +1633,7 @@ elseif(VLLM_GPU_LANG STREQUAL "HIP")
     target_compile_definitions(_moe_C_stable_libtorch PRIVATE
       ${TOPK_WAVE_ONLY_DEFINE})
   endif()
-  if(WIN32)
+  if(WIN32 AND VLLM_GPU_LANG STREQUAL "CUDA")
     target_link_libraries(_moe_C_stable_libtorch PRIVATE ${CUDA_TOOLKIT_ROOT_DIR}/lib/x64/cublas.lib)
   endif()
 endif()

@@ -49,8 +49,11 @@ try:
         amdsmi_topo_get_link_type,
         amdsmi_topo_get_numa_node_number,
     )
+
+    _AMDSMI_AVAILABLE = True
 except ImportError as e:
     logger.warning("Failed to import from amdsmi with %r", e)
+    _AMDSMI_AVAILABLE = False
 
 try:
     import vllm._C  # noqa: F401
@@ -166,6 +169,8 @@ _sync_hip_cuda_env_vars()
 def with_amdsmi_context(fn):
     @wraps(fn)
     def wrapper(*args, **kwargs):
+        if not _AMDSMI_AVAILABLE:
+            return fn(*args, **kwargs)
         amdsmi_init()
         try:
             return fn(*args, **kwargs)
@@ -1070,6 +1075,14 @@ class RocmPlatform(Platform):
     @with_amdsmi_context
     def is_fully_connected(cls, physical_device_ids: list[int]) -> bool:
         """Query if the set of gpus are fully connected by xgmi (1 hop)."""
+        if not _AMDSMI_AVAILABLE:
+            # Without amdsmi the interconnect topology is unknown; assume no
+            # XGMI so callers keep the conservative (non-fused) path.
+            logger.warning_once(
+                "amdsmi is unavailable; cannot verify XGMI connectivity, "
+                "disabling XGMI-specific optimizations."
+            )
+            return len(physical_device_ids) <= 1
         handles = [amdsmi_get_processor_handles()[i] for i in physical_device_ids]
         for i, handle in enumerate(handles):
             for j, peer_handle in enumerate(handles):
@@ -1088,6 +1101,8 @@ class RocmPlatform(Platform):
     @with_amdsmi_context
     @lru_cache(maxsize=8)
     def get_device_name(cls, device_id: int = 0) -> str:
+        if not _AMDSMI_AVAILABLE:
+            return torch.cuda.get_device_name(device_id)
         physical_device_id = cls.device_id_to_physical_device_id(device_id)
         handle = amdsmi_get_processor_handles()[physical_device_id]
         asic_info = amdsmi_get_gpu_asic_info(handle)
@@ -1099,6 +1114,13 @@ class RocmPlatform(Platform):
     @classmethod
     @with_amdsmi_context
     def get_device_uuid(cls, device_id: int = 0) -> str:
+        if not _AMDSMI_AVAILABLE:
+            logger.debug(
+                "amdsmi is unavailable; GPU UUID is not accessible, returning "
+                "an empty string for device %d.",
+                device_id,
+            )
+            return ""
         try:
             device = amdsmi_get_processor_handles()[device_id]
         except AmdSmiException as error:

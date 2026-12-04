@@ -10,7 +10,7 @@ https://github.com/qwopqwop200/GPTQ-for-LLaMa
 #include <torch/csrc/stable/ops.h>
 #include <cuda_runtime.h>
 #include <cuda_fp16.h>
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(USE_ROCM)
   #include <cublas_api.h>
 #endif
 

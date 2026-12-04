@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 import logging
 import os
+import sys
 import traceback
 from itertools import chain
 from typing import TYPE_CHECKING
@@ -123,7 +124,7 @@ def rocm_platform_plugin() -> str | None:
     except Exception as e:
         logger.debug("ROCm platform is not available because: %s", str(e))
 
-    if not is_rocm and in_wsl():
+    if not is_rocm and (in_wsl() or sys.platform == "win32"):
         try:
             import torch
 
@@ -133,9 +134,12 @@ def rocm_platform_plugin() -> str | None:
                 and torch.accelerator.is_available()
             ):
                 is_rocm = True
-                logger.debug("Confirmed ROCm platform is available in WSL via PyTorch.")
+                logger.debug(
+                    "Confirmed ROCm platform is available via PyTorch (platform=%s).",
+                    sys.platform,
+                )
         except Exception as e:
-            logger.debug("WSL ROCm fallback detection failed because: %s", str(e))
+            logger.debug("ROCm fallback detection failed because: %s", str(e))
 
     return "vllm.platforms.rocm.RocmPlatform" if is_rocm else None
 

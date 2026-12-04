@@ -326,6 +326,8 @@ class cmake_build_ext(build_ext):
         # To override this, set the FETCHCONTENT_BASE_DIR environment variable.
         fc_base_dir = os.path.join(ROOT_DIR, ".deps")
         fc_base_dir = os.environ.get("FETCHCONTENT_BASE_DIR", fc_base_dir)
+        if IS_WINDOWS:
+            fc_base_dir = fc_base_dir.replace("\\", "/")
         cmake_args += [f"-DFETCHCONTENT_BASE_DIR={fc_base_dir}"]
 
         #
@@ -1320,12 +1322,15 @@ def _build_custom_ops() -> bool:
 
 
 def get_rocm_version():
-    # Get the Rocm version from the ROCM_HOME/bin/librocm-core.so
+    # Get the Rocm version from the ROCM_HOME/{lib/librocm-core.so,bin/rocm-core.dll}
     # see https://github.com/ROCm/rocm-core/blob/d11f5c20d500f729c393680a01fa902ebf92094b/rocm_version.cpp#L21
     try:
         if ROCM_HOME is None:
             return None
-        librocm_core_file = Path(ROCM_HOME) / "lib" / "librocm-core.so"
+        if IS_WINDOWS:
+            librocm_core_file = Path(ROCM_HOME) / "bin" / "rocm-core.dll"
+        else:
+            librocm_core_file = Path(ROCM_HOME) / "lib" / "librocm-core.so"
         if not librocm_core_file.is_file():
             return None
         librocm_core = ctypes.CDLL(librocm_core_file)
