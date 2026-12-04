@@ -285,6 +285,23 @@ def if_aiter_supported(func: Callable) -> Callable:
     return wrapper
 
 
+def if_aiter_triton_supported(func: Callable) -> Callable:
+    """Gate for aiter's pure-Triton ops, which also run on RDNA (gfx11/gfx12).
+
+    CK and ASM ops stay behind `if_aiter_supported`: on RDNA aiter is installed
+    as a Triton-only build, so only the Triton kernels exist there.
+    """
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        if is_aiter_found_and_supported() or is_aiter_found_and_supported_on_rdna():
+            return func(*args, **kwargs)
+
+        return None
+
+    return wrapper
+
+
 def _validate_rocm_aiter_fused_moe_shared_expert_args(
     shared_w1: torch.Tensor | None,
     shared_w2: torch.Tensor | None,
@@ -2594,7 +2611,7 @@ class rocm_aiter_ops:
         )
 
     @classmethod
-    @if_aiter_supported
+    @if_aiter_triton_supported
     def is_triton_unified_attn_enabled(cls) -> bool:
         return cls._AITER_ENABLED and cls._TRITON_UNIFIED_ATTN_ENABLED
 
@@ -2630,7 +2647,7 @@ class rocm_aiter_ops:
         return cls._AITER_ENABLED and on_gfx950()
 
     @classmethod
-    @if_aiter_supported
+    @if_aiter_triton_supported
     def is_triton_rotary_embed_enabled(cls) -> bool:
         return cls._AITER_ENABLED and cls._TRITON_ROTARY_EMBED
 
@@ -2654,7 +2671,7 @@ class rocm_aiter_ops:
         return False
 
     @classmethod
-    @if_aiter_supported
+    @if_aiter_triton_supported
     def is_triton_gemm_enabled(cls) -> bool:
         return cls._AITER_ENABLED and cls._TRITON_UNQUANT_GEMM
 
@@ -4436,7 +4453,7 @@ class rocm_aiter_ops:
             return False
 
     @staticmethod
-    @if_aiter_supported
+    @if_aiter_triton_supported
     def is_triton_blockscale_bpreshuffle_gemm_tuned(n: int, k: int) -> bool:
         from aiter.ops.triton.utils.gemm_config_utils import (
             get_gemm_config,
