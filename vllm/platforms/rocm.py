@@ -569,7 +569,11 @@ def _get_backend_priorities(
         backends.append(AttentionBackendEnum.ROCM_AITER_FA)
     if is_aiter_found_and_supported():
         backends.append(AttentionBackendEnum.ROCM_AITER_UNIFIED_ATTN)
-    if rocm_aiter_ops.is_rdna_aiter_enabled():
+    # RDNA only gets aiter's Triton unified attention when the user opts in
+    # via VLLM_ROCM_USE_AITER_UNIFIED_ATTENTION: on gfx1201 it measured ~29%
+    # slower than the native ROCM_ATTN (1.12 s vs 0.87 s, Qwen2.5-1.5B, 8
+    # requests), so enabling aiter alone must not reorder the backends.
+    if rocm_aiter_ops.is_triton_unified_attn_enabled():
         if on_rdna4():
             backends.insert(0, AttentionBackendEnum.ROCM_AITER_UNIFIED_ATTN)
         else:
