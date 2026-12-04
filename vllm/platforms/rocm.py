@@ -767,11 +767,18 @@ class RocmPlatform(Platform):
         # TODO: Make this explicit in the selector in a future PR.
         if is_encoder_decoder and AttentionBackendEnum.ROCM_ATTN in backend_priorities:
             backend_priorities.remove(AttentionBackendEnum.ROCM_ATTN)
-        # On gfx1201 and gfx1100, prefer TRITON_ATTN over ROCM_ATTN. An
-        # fp8_e5m2 KV cache keeps ROCM_ATTN: Attention rejects fp8_e5m2 for
-        # backends that take an fp8 query, as TRITON_ATTN does on gfx1201.
+        # On gfx1100 (RDNA3) prefer TRITON_ATTN over ROCM_ATTN. An fp8_e5m2
+        # KV cache keeps ROCM_ATTN: Attention rejects fp8_e5m2 for backends
+        # that take an fp8 query, as TRITON_ATTN does on gfx1201.
+        #
+        # gfx1201 keeps ROCM_ATTN first: its native paged attention measured
+        # 0.89 s vs 1.41 s for TRITON_ATTN (Qwen2.5-1.5B, bf16, block 16,
+        # head 128, 8 reqs) with identical greedy output, and it needs no
+        # Triton JIT compilation at startup. ROCM_ATTN still gates itself
+        # through use_rocm_custom_paged_attention(), so shapes it cannot
+        # serve fall back to TRITON_ATTN as before.
         if (
-            (on_gfx1201() or on_gfx1100())
+            on_gfx1100()
             and AttentionBackendEnum.ROCM_ATTN in backend_priorities
             and AttentionBackendEnum.TRITON_ATTN in backend_priorities
             and attn_selector_config.kv_cache_dtype != "fp8_e5m2"
