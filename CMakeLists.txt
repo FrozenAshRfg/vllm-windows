@@ -303,6 +303,14 @@ if(VLLM_GPU_LANG STREQUAL "HIP")
   set(CMAKE_${VLLM_GPU_LANG}_FLAGS "${CMAKE_${VLLM_GPU_LANG}_FLAGS} -Wno-unused-result -Wno-unused-value")
   set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-unused-result -Wno-unused-value")
 
+  # The ROCm Windows SDK keeps the CCCL headers under include/hipccl
+  # (hip/std, cuda/std, thrust, rocprim) and the clang HIP driver does not add
+  # that directory, so thrust's <hip/std/version> probe fails with
+  # "Could not find libhipcxx!". On Linux the same headers live in include/.
+  if(WIN32 AND EXISTS "${ROCM_PATH}/include/hipccl")
+    include_directories(SYSTEM "${ROCM_PATH}/include/hipccl")
+  endif()
+
   # When using LTO then *.cpp files must be compiled with same compiler as used linker
   # So if HIP uses clang linker we also must use it
   # Otherwise symbols will be missing from .so
