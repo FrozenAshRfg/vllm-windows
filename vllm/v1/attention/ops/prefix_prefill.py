@@ -992,9 +992,14 @@ def context_attention_fwd(
     TRITON_BLOCK_SIZE = 32
     num_unroll_cache = 4
     if current_platform.is_rocm():
-        from vllm.platforms.rocm import on_rdna
+        from vllm.platforms.rocm import on_gfx11
 
-        if on_rdna():
+        # gfx11 only: the tile sizes below were tuned for RDNA3.5 and they
+        # regress RDNA4. Measured on gfx1201 (ROCM_ATTN, Qwen2.5-1.5B,
+        # 128->64, 8 concurrent requests, enforce-eager):
+        #   128/64/32/4 (old) 1.09 / 1.15 s
+        #    64/32/16/1 (new) 1.67 / 1.78 s
+        if on_gfx11():
             BLOCK_M, BLOCK_N, TRITON_BLOCK_SIZE, num_unroll_cache = 64, 32, 16, 1
 
     grid_fn = lambda META: (batch, head, triton.cdiv(max_input_len, META["BLOCK_M"]))
