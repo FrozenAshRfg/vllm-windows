@@ -485,19 +485,24 @@ def rocm_unquantized_gemm_impl(
 
         return gemm_a16w16(x, weight, bias)
 
-    use_skinny_n5to8 = (
+    # Beyond 8 rows the second A fragment only pays off when M is large enough
+    # to fill the GPU: measured on gfx1201, swmmac at 9..16 rows is 1.07x
+    # hipBLASLt for an lm_head-like 152064x1536 but 0.52-0.81x for the per-layer
+    # shapes (8960x1536, 1536x8960), where the streamed B panel dominates.
+    use_skinny_swmmac = (
         envs.VLLM_ROCM_USE_SKINNY_GEMM
         and on_rdna4()
         and x.dtype in [torch.float16, torch.bfloat16]
         and x.dtype == weight.dtype
         and x.dim() == 2
         and 5 <= n <= 16
+        and (n <= 8 or m >= 32768)
         and k % 32 == 0
         and skinny_operands_compatible
         and swmmac_bias_compatible
     )
 
-    if use_skinny_n5to8:
+    if use_skinny_swmmac:
         x_view = x.reshape(-1, x.size(-1)).contiguous()
         out = ops.swmmac_gemm(x_view, weight, m, cu_count, bias)
         return out.reshape(*x.shape[:-1], out.shape[-1])
