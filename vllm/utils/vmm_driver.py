@@ -394,13 +394,28 @@ class HipVmmDriver(VmmDriver):
     """HIP mirrors the CUDA VMM API with identical signatures, structs and constants."""
 
     dlpack_device_type = 10  # kDLROCM
-    _lib_candidates = (
-        "libamdhip64.so.7",
-        "libamdhip64.so",
-        "libamdhip64.so.6",
-        "libamdhip64.so.5",
-    )
-    _lib_search_name = "libamdhip64"
+    if os.name == "nt":
+        # The Windows ROCm SDK ships the runtime as amdhip64_<major>.dll; there
+        # is no lib*.so name to look for and no /proc/self/maps to scan.
+        _lib_candidates = tuple(
+            name
+            for name in (
+                os.environ.get("VLLM_CUDART_SO_PATH"),
+                "amdhip64_7.dll",
+                "amdhip64_6.dll",
+                "amdhip64.dll",
+            )
+            if name
+        )
+        _lib_search_name = "amdhip64"
+    else:
+        _lib_candidates = (
+            "libamdhip64.so.7",
+            "libamdhip64.so",
+            "libamdhip64.so.6",
+            "libamdhip64.so.5",
+        )
+        _lib_search_name = "libamdhip64"
     _symbols = {
         "get_granularity": "hipMemGetAllocationGranularity",
         "address_reserve": "hipMemAddressReserve",
