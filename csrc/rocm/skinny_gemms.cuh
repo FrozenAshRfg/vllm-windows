@@ -393,16 +393,17 @@ struct swmmac_traits<half> {
 // B stays row-major. Each lane reads one contiguous 16-value half row from LDS:
 //   lane_half 0 -> B[k +  0 : k + 16]
 //   lane_half 1 -> B[k + 16 : k + 32]
-template <typename scalar_t, int N, int K_PER_INSTRUCTION>
+template <typename scalar_t, int K_PER_INSTRUCTION>
 __device__ __forceinline__ typename swmmac_traits<scalar_t>::a_frag_t
 load_swmmac_a_direct(const scalar_t* __restrict__ A, const int A_stride,
-                     const int global_kblock, const int lane) {
+                     const int global_kblock, const int lane,
+                     const int rows) {
   using a_frag_t = typename swmmac_traits<scalar_t>::a_frag_t;
   a_frag_t frag{};
 
   const int sparse_row = lane & 15;
   const int original_n = sparse_row >> 1;
-  if (original_n >= N) {
+  if (original_n >= rows) {
     return frag;
   }
 
@@ -562,7 +563,10 @@ __global__ void __launch_bounds__(WV_PER_GROUP* THREADS_PER_WAVE)
                       const scalar_t* __restrict__ B,
                       const scalar_t* __restrict__ BIAS,
                       scalar_t* __restrict__ C) {
-  static_assert(N >= 5 && N <= 8);
+  static_assert(N >= 5 && N <= 16);
+  // Rows 0..7 ride the first A fragment; 8..15 reuse the same streamed B
+  // panel through a second fragment and accumulator pair.
+  constexpr int k_row_blocks = (N + 7) / 8;
 
   using traits_t = swmmac_traits<scalar_t>;
   using a_frag_t = typename traits_t::a_frag_t;
@@ -602,8 +606,8 @@ __global__ void __launch_bounds__(WV_PER_GROUP* THREADS_PER_WAVE)
 
   while (m < static_cast<uint32_t>(M)) {
     // Accumulate even and odd K blocks separately, then merge before store.
-    swmmac_f32x8 acc0[M_TILES_PER_WAVE]{};
-    swmmac_f32x8 acc1[M_TILES_PER_WAVE]{};
+    swmmac_f32x8 acc0[k_row_blocks][M_TILES_PER_WAVE]{};
+    swmmac_f32x8 acc1[k_row_blocks][M_TILES_PER_WAVE]{};
 
     // Load the first B panel and place it in LDS buffer 0.
     swmmac_i32x4 initial_panel[vecs_per_lane];
@@ -636,7 +640,7 @@ __global__ void __launch_bounds__(WV_PER_GROUP* THREADS_PER_WAVE)
                            : LOAD_GROUP);
 
       // A is small, so keep the current group of A fragments in registers.
-      a_frag_t frag_a[LOAD_GROUP]{};
+      a_frag_t frag_a[k_row_blocks][LOAD_GROUP]{};
 
       // Compute this group from the current LDS panel.
   #pragma unroll
@@ -645,8 +649,13 @@ __global__ void __launch_bounds__(WV_PER_GROUP* THREADS_PER_WAVE)
           if (u >= current_valid_kblocks) continue;
         }
 
-        frag_a[u] = load_swmmac_a_direct<scalar_t, N, K_PER_INSTRUCTION>(
-            A, A_stride, group_base + u, lane);
+  #pragma unroll
+        for (int b = 0; b < k_row_blocks; ++b) {
+          const int block_rows =
+              (N - b * 8) < 8 ? (N - b * 8) : 8;
+          frag_a[b][u] = load_swmmac_a_direct<scalar_t, K_PER_INSTRUCTION>(
+              A + b * 8 * A_stride, A_stride, group_base + u, lane, block_rows);
+        }
       }
 
       // Prefetch the next B panel into VGPRs before computing this group.
@@ -684,12 +693,15 @@ __global__ void __launch_bounds__(WV_PER_GROUP* THREADS_PER_WAVE)
                                           K_PER_INSTRUCTION>(
                   &b_lds[wave_id][current_buffer][0][0], tile, u, lane);
 
-          if (global_kblock & 1) {
-            acc1[tile] =
-                traits_t::mma(frag_a[u], frag_b, acc1[tile], sparse_idx);
-          } else {
-            acc0[tile] =
-                traits_t::mma(frag_a[u], frag_b, acc0[tile], sparse_idx);
+  #pragma unroll
+          for (int b = 0; b < k_row_blocks; ++b) {
+            if (global_kblock & 1) {
+              acc1[b][tile] = traits_t::mma(frag_a[b][u], frag_b, acc1[b][tile],
+                                            sparse_idx);
+            } else {
+              acc0[b][tile] = traits_t::mma(frag_a[b][u], frag_b, acc0[b][tile],
+                                            sparse_idx);
+            }
           }
         }
       }
@@ -706,32 +718,38 @@ __global__ void __launch_bounds__(WV_PER_GROUP* THREADS_PER_WAVE)
 
     // Merge even/odd K-block accumulators.
   #pragma unroll
-    for (int tile = 0; tile < M_TILES_PER_WAVE; ++tile) {
+    for (int b = 0; b < k_row_blocks; ++b) {
   #pragma unroll
-      for (int r = 0; r < 8; ++r) {
-        acc0[tile][r] += acc1[tile][r];
+      for (int tile = 0; tile < M_TILES_PER_WAVE; ++tile) {
+  #pragma unroll
+        for (int r = 0; r < 8; ++r) {
+          acc0[b][tile][r] += acc1[b][tile][r];
+        }
       }
     }
 
     // Store the final C tile. Each lane owns one output column.
   #pragma unroll
-    for (int tile = 0; tile < M_TILES_PER_WAVE; ++tile) {
-      const int col = static_cast<int>(m) + tile * TILE_COLUMNS + j;
-      if (col >= M) continue;
+    for (int b = 0; b < k_row_blocks; ++b) {
+  #pragma unroll
+      for (int tile = 0; tile < M_TILES_PER_WAVE; ++tile) {
+        const int col = static_cast<int>(m) + tile * TILE_COLUMNS + j;
+        if (col >= M) continue;
 
   #pragma unroll
-      for (int r = 0; r < 4; ++r) {
-        const int row = row_base + r;
-        if (row >= N) continue;
+        for (int r = 0; r < 4; ++r) {
+          const int row = b * 8 + row_base + r;
+          if (row >= N) continue;
 
-        float value = acc0[tile][2 * r] + acc0[tile][2 * r + 1];
+          float value = acc0[b][tile][2 * r] + acc0[b][tile][2 * r + 1];
 
-        if constexpr (HAS_BIAS) {
-          value += traits_t::to_float(
-              BIAS[swmmac_bias_index(row, col, N, M, Bx, By)]);
+          if constexpr (HAS_BIAS) {
+            value += traits_t::to_float(
+                BIAS[swmmac_bias_index(row, col, N, M, Bx, By)]);
+          }
+
+          C[row * M + col] = traits_t::from_float(value);
         }
-
-        C[row * M + col] = traits_t::from_float(value);
       }
     }
 
@@ -830,8 +848,8 @@ __global__ void __launch_bounds__(WV_PER_GROUP* THREADS_PER_WAVE)
           if (u >= current_valid_kblocks) continue;
         }
 
-        frag_a[u] = load_swmmac_a_direct<scalar_t, N, K_PER_INSTRUCTION>(
-            A, A_stride, shard_begin_kblock + local_group_base + u, lane);
+        frag_a[u] = load_swmmac_a_direct<scalar_t, K_PER_INSTRUCTION>(
+            A, A_stride, shard_begin_kblock + local_group_base + u, lane, N);
       }
 
       // Prefetch this shard's next B panel into VGPRs.

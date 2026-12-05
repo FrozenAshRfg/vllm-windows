@@ -491,7 +491,7 @@ def rocm_unquantized_gemm_impl(
         and x.dtype in [torch.float16, torch.bfloat16]
         and x.dtype == weight.dtype
         and x.dim() == 2
-        and 5 <= n <= 8
+        and 5 <= n <= 16
         and k % 32 == 0
         and skinny_operands_compatible
         and swmmac_bias_compatible

@@ -37,7 +37,7 @@ torch::Tensor swmmacGEMM(const at::Tensor& in_a, const at::Tensor& in_b,
   const int A_stride = static_cast<int>(in_a.stride(0));
 
   TORCH_CHECK(logical_M == M, "logical_M must match the row count of raw B");
-  TORCH_CHECK(N >= 5 && N <= 8, "swmmacGEMM supports N in [5, 8]");
+  TORCH_CHECK(N >= 5 && N <= 16, "swmmacGEMM supports N in [5, 16]");
   TORCH_CHECK(in_a.size(1) == K, "A and B inner dimensions (K) must match");
   TORCH_CHECK(K % k_per_instruction == 0, "K must be divisible by ",
               k_per_instruction);
@@ -89,7 +89,10 @@ torch::Tensor swmmacGEMM(const at::Tensor& in_a, const at::Tensor& in_b,
   // the GPU and K is long enough to make splitting worthwhile.
   const bool regular_is_underfilled = regular_useful_waves < cu_count * 4;
   const bool splitk_is_profitable = total_num_kblocks >= 64;
-  const bool use_splitk = regular_is_underfilled && splitk_is_profitable;
+  // The split-K epilogue is written for 8 rows only; the lm_head shapes
+  // that matter never need it.
+  const bool use_splitk =
+      N <= 8 && regular_is_underfilled && splitk_is_profitable;
 
   const at::cuda::OptionalCUDAGuard device_guard(device_of(in_a));
   const cudaStream_t stream = at::cuda::getCurrentCUDAStream();
@@ -123,6 +126,30 @@ torch::Tensor swmmacGEMM(const at::Tensor& in_a, const at::Tensor& in_b,
         break;                                       \
       case 8:                                        \
         VLLM_DISPATCH_SWMMAC_REGULAR(8, _HAS_BIAS);  \
+        break;                                       \
+      case 9:                                        \
+        VLLM_DISPATCH_SWMMAC_REGULAR(9, _HAS_BIAS);  \
+        break;                                       \
+      case 10:                                       \
+        VLLM_DISPATCH_SWMMAC_REGULAR(10, _HAS_BIAS); \
+        break;                                       \
+      case 11:                                       \
+        VLLM_DISPATCH_SWMMAC_REGULAR(11, _HAS_BIAS); \
+        break;                                       \
+      case 12:                                       \
+        VLLM_DISPATCH_SWMMAC_REGULAR(12, _HAS_BIAS); \
+        break;                                       \
+      case 13:                                       \
+        VLLM_DISPATCH_SWMMAC_REGULAR(13, _HAS_BIAS); \
+        break;                                       \
+      case 14:                                       \
+        VLLM_DISPATCH_SWMMAC_REGULAR(14, _HAS_BIAS); \
+        break;                                       \
+      case 15:                                       \
+        VLLM_DISPATCH_SWMMAC_REGULAR(15, _HAS_BIAS); \
+        break;                                       \
+      case 16:                                       \
+        VLLM_DISPATCH_SWMMAC_REGULAR(16, _HAS_BIAS); \
         break;                                       \
       default:                                       \
         TORCH_CHECK(false, "unsupported N: ", N);    \
