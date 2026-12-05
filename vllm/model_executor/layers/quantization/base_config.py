@@ -321,6 +321,7 @@ def resolve_quant_method(
         LinearBase,
         UnquantizedLinearMethod,
     )
+    from vllm.model_executor.layers.vocab_parallel_embedding import ParallelLMHead
     from vllm.model_executor.layers.quantization.online.fp8 import OnlineLinearBase
     from vllm.model_executor.layers.quantization.online.moe_base import (
         OnlineMoEMethodBase,
@@ -330,9 +331,12 @@ def resolve_quant_method(
     )
 
     online_config = quant_config.online_quantization_config
-    # Online quantization currently supports only LinearBase and RoutedExperts.
-    # Embeddings and ParallelLMHead retain their checkpoint quantization method.
-    is_online_supported_layer = isinstance(layer, (LinearBase, RoutedExperts))
+    # Online quantization supports LinearBase, RoutedExperts, and a
+    # ParallelLMHead selected by quantization_config.targets. Embeddings keep
+    # their checkpoint quantization method.
+    is_online_supported_layer = isinstance(
+        layer, (LinearBase, RoutedExperts, ParallelLMHead)
+    )
 
     online_target = None
     target_spec = None
