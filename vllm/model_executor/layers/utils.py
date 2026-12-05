@@ -485,10 +485,13 @@ def rocm_unquantized_gemm_impl(
 
         return gemm_a16w16(x, weight, bias)
 
-    # Beyond 8 rows the second A fragment only pays off when M is large enough
-    # to fill the GPU: measured on gfx1201, swmmac at 9..16 rows is 1.07x
-    # hipBLASLt for an lm_head-like 152064x1536 but 0.52-0.81x for the per-layer
-    # shapes (8960x1536, 1536x8960), where the streamed B panel dominates.
+    # Two shape conditions decide whether the streamed-B SWMMAC kernel beats
+    # hipBLASLt on gfx1201 (median of 50 CUDA-event timings, ratio swmmac vs
+    # hipBLASLt per call):
+    #   1536x1536 1.72x   8960x1536 1.04x   1536x8960 0.73x   152064x1536 1.08x
+    # A wide K (down_proj, K > M) loses: the B panel it streams is larger than
+    # the output it produces. Beyond 8 rows the second A fragment only pays off
+    # when M is large enough to fill the GPU, so 9..16 rows need M >= 32768.
     use_skinny_swmmac = (
         envs.VLLM_ROCM_USE_SKINNY_GEMM
         and on_rdna4()
@@ -496,7 +499,7 @@ def rocm_unquantized_gemm_impl(
         and x.dtype == weight.dtype
         and x.dim() == 2
         and 5 <= n <= 16
-        and (n <= 8 or m >= 32768)
+        and ((n <= 8 and k <= m) or m >= 32768)
         and k % 32 == 0
         and skinny_operands_compatible
         and swmmac_bias_compatible
