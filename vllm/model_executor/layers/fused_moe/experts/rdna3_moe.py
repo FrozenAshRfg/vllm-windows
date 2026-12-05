@@ -43,10 +43,10 @@ def rdna3_moe_kernel_available() -> bool:
     if not current_platform.is_rocm():
         return False
 
-    from vllm.platforms.rocm import on_gfx1100
+    from vllm.platforms.rocm import on_gfx1100, on_gfx12x
 
     return (
-        on_gfx1100()
+        (on_gfx1100() or on_gfx12x())
         and hasattr(torch.ops, "_rocm_C")
         and hasattr(torch.ops._rocm_C, "moe_gptq_gemm_rdna3")
     )

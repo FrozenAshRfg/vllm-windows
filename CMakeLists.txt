@@ -1823,9 +1823,13 @@ if(VLLM_GPU_LANG STREQUAL "HIP")
     list(APPEND VLLM_ROCM_EXT_FLAGS "-DVLLM_SKIP_SKINNY_GEMMS")
   endif()
 
-  set(VLLM_ROCM_HAS_GFX1100 OFF)
-  if(VLLM_GPU_ARCHES MATCHES "gfx1100")
-    set(VLLM_ROCM_HAS_GFX1100 ON)
+  # The W4A16 / MXFP4 W4A8 kernels were tuned on gfx1100 but only use the
+  # VOP3P dot instructions (v_dot2 / v_dot4), which gfx12 also provides, so
+  # build them for RDNA4 too. q_gemm_rdna3_wmma.cu is the exception: its
+  # prefill kernel needs the gfx11-only wmma-256b-insts feature.
+  set(VLLM_ROCM_HAS_RDNA_W4A16 OFF)
+  if(VLLM_GPU_ARCHES MATCHES "gfx1100|gfx1200|gfx1201")
+    set(VLLM_ROCM_HAS_RDNA_W4A16 ON)
     list(APPEND VLLM_ROCM_EXT_SRC
       "csrc/rocm/q_gemm_rdna3.cu"
       "csrc/rocm/q_gemm_rdna3_wmma.cu"
@@ -1871,8 +1875,8 @@ if(VLLM_GPU_LANG STREQUAL "HIP")
     target_compile_definitions(_rocm_C PRIVATE VLLM_ROCM_ATTN_NO_NAVI)
   endif()
 
-  if(VLLM_ROCM_HAS_GFX1100)
-    target_compile_definitions(_rocm_C PRIVATE VLLM_ROCM_GFX1100)
+  if(VLLM_ROCM_HAS_RDNA_W4A16)
+    target_compile_definitions(_rocm_C PRIVATE VLLM_ROCM_RDNA_W4A16)
   endif()
   if(VLLM_ROCM_HAS_GFX115X)
     target_compile_definitions(_rocm_C PRIVATE VLLM_ROCM_GFX115X)

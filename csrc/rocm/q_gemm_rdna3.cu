@@ -45,6 +45,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <string>
 
 #include <torch/all.h>
 #include <c10/cuda/CUDAGuard.h>
@@ -56,7 +57,8 @@
 
 #include "qdq_4_rdna3.cuh"
 
-#if defined(__HIPCC__) && defined(__gfx1100__)
+#if defined(__HIPCC__) &&                                            \
+    (defined(__gfx1100__) || defined(__gfx1200__) || defined(__gfx1201__))
   #define __HIP__RDNA3__
 #endif
 
@@ -965,11 +967,31 @@ torch::Tensor gptq_gemm_rdna3_wmma(torch::Tensor a, torch::Tensor b_q_weight,
 // still; that is tuning work beyond this fix.
 constexpr int64_t WMMA_MIN_M = 12;
 
+namespace {
+
+// The WMMA prefill kernel is built from gfx11-only `wmma-256b-insts` builtins;
+// for any other arch that translation unit only defines empty stubs, so the
+// dispatch below has to stay on the scalar path there.
+bool wmma_prefill_available() {
+  static const bool available = [] {
+    const auto* props = at::cuda::getCurrentDeviceProperties();
+    if (props == nullptr) {
+      return false;
+    }
+    const std::string arch = props->gcnArchName;
+    return arch.rfind("gfx11", 0) == 0;
+  }();
+  return available;
+}
+
+}  // namespace
+
 torch::Tensor gptq_gemm_rdna3(torch::Tensor a, torch::Tensor b_q_weight,
                               torch::Tensor b_qzeros, torch::Tensor b_scales,
                               bool use_v2_format) {
   if (a.dim() == 2 && b_q_weight.dim() == 2 && a.size(1) % 16 == 0 &&
-      b_q_weight.size(1) % 16 == 0 && a.size(0) >= WMMA_MIN_M) {
+      b_q_weight.size(1) % 16 == 0 && a.size(0) >= WMMA_MIN_M &&
+      wmma_prefill_available()) {
     return gptq_gemm_rdna3_wmma(a, b_q_weight, b_qzeros, b_scales,
                                 use_v2_format);
   }

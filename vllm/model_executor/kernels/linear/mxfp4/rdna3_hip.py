@@ -88,10 +88,10 @@ class Rdna3W4A8MxFp4LinearKernel(MxFp4LinearKernel):
     ) -> tuple[bool, str | None]:
         if not current_platform.is_rocm():
             return False, "only targets ROCm"
-        from vllm.platforms.rocm import on_gfx11
+        from vllm.platforms.rocm import on_gfx11, on_gfx12x
 
-        if not on_gfx11():
-            return False, "requires RDNA3/RDNA3.5 (gfx11)"
+        if not (on_gfx11() or on_gfx12x()):
+            return False, "requires RDNA3/RDNA3.5 (gfx11) or RDNA4 (gfx12)"
         if not (
             hasattr(torch.ops, "_rocm_C")
             and hasattr(torch.ops._rocm_C, "mxfp4_w4a8_gemv_rdna3")

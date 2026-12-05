@@ -24,7 +24,7 @@
 
 #include "core/cuda_compat.h"
 
-#if defined(__GFX11__)
+#if defined(__GFX11__) || defined(__gfx1200__) || defined(__gfx1201__)
   #define __HIP__MXFP4_W4A8_GFX11__
 #endif
 
@@ -162,7 +162,7 @@ bool mxfp4_w4a8_on_gfx11() {
   static const bool result = [] {
     const auto* dprops = at::cuda::getCurrentDeviceProperties();
     const std::string arch = dprops->gcnArchName;
-    return arch.rfind("gfx11", 0) == 0;
+    return arch.rfind("gfx11", 0) == 0 || arch.rfind("gfx12", 0) == 0;
   }();
   return result;
 }

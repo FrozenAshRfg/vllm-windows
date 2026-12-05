@@ -27,7 +27,8 @@
 
 #include "qdq_4_rdna3.cuh"
 
-#if defined(__HIPCC__) && defined(__gfx1100__)
+#if defined(__HIPCC__) &&                                            \
+    (defined(__gfx1100__) || defined(__gfx1200__) || defined(__gfx1201__))
   #define __HIP__RDNA3__
 #endif
 
